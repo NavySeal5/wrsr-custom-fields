@@ -1,0 +1,48 @@
+[h1]Custom Fields[/h1]
+
+Draw fields that fit your republic. Set a road entrance, then draw the boundary you want.
+
+[h2]Features[/h2]
+[list]
+[*]Draw custom boundaries for stock fields and compatible Workshop fields.
+[*]Send more than just one sowing tractors and harvesters to larger fields. Based on a configurable amount.
+[/list]
+
+[h2]How to use[/h2]
+[olist]
+[*]Select a field and align its entrance with a road.
+[*]Press F8 (can be re-bound) to set the entrance and start drawing.
+[*]Click to add boundary points. Press Backspace to remove the last point.
+[*]Press Enter to close the boundary. Check the outline, then click to place the field.
+[/olist]
+Press Enter again before placement to edit the boundary, or Esc to cancel. The boundary must reach the road entrance. The game checks the terrain and can remove blocked cells.
+
+[h2]Requirements and settings[/h2]
+This is a TesmioLoader plugin. The project uses TesmioLoader 0.4.6 with API 4 and Workers & Resources: Soviet Republic 1.2.0.9 (Steam build 26953348). Install CustomFields.dll in the TesmioLoader plugins folder and start the game with TesmioLoader. Place CustomFields.ini beside the DLL to change the draw key, field size limit, and machine settings. Restart the game after you change settings.
+
+For multiple machines, we recommend modded fields with non-blocking parking spots.
+
+Custom fields use a 10 m grid. A draft can have up to 256 points and a grid of up to 16,384 cells. Compatible Workshop fields must have the field type and a usable road connection.
+
+[h2]Configuration[/h2]
+Edit the [custom_fields] section in CustomFields.ini. Restart the game after you make changes.
+[list]
+[*][b]max_draw_dimension_m[/b]: Maximum width or length of the drawing grid in metres. Default: 4000; range: 10 to 4000. The 16,384-cell limit also applies.
+[*][b]scale_machines[/b]: Set to 1 to scale machine dispatch and work by field area, or 0 to use game behaviour. Default: 1.
+[*][b]hectares_per_machine[/b]: Allow one extra machine at each multiple of this field area in hectares. Default: 5; range: 1 to 65535.
+[*][b]max_machines[/b]: Maximum number of machines of each work type assigned to a field. Default: 5; range: 1 to 63.
+[*][b]draw_key[/b]: Key used to set the entrance and start drawing. Default: F8. Use a letter, a number, F1 to F12, CTRL or ALT. You can combine keys, for example CTRL+O or CTRL+ALT+F7.
+[/list]
+
+[h2]Development status[/h2]
+This mod is a prototype. It my behave in unexpected ways when using in certain setups
+
+[h2]Known issue: overlapping machines[/h2]
+[list]
+[*]When multiple machines work on the same field, they can appear at the same location and overlap. They can still work on the field and the work rate is multiplied correctly.
+[*]When you draw a custom field, the "parking" spot for vehicles will always be on the most-right bottom corner (viewing from the road entrance), if your field extends very far into this direction, it can cause long travel times
+[/list]
+
+If you do not see any controls appearing on the top left side of your screen when holding a field in your cursor, the mod propably has compatibilty problems with another plugin you are using. Try disabling them one by one to see which one it is and report it here so i can fix it.
+
+License: GNU General Public License, version 3.
