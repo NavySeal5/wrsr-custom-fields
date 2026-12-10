@@ -1,12 +1,16 @@
 # Custom Fields for Workers & Resources: Soviet Republic
 
-The planned tool lets the player set a road entrance, then click points to draw a field boundary. Confirm the boundary to create one field that farm vehicles can sow and harvest. The entrance is a preview until the player confirms the boundary.
+Set a road entrance, then paint the area for a field. Review the area to create one field that farm vehicles can sow and harvest. The entrance is a preview until you place the field.
 
 ## Custom field placement 0.9.10
 
-Select a small, medium, large, or modded field. The game definition must have the field type and a road connection. The plugin reads the model bounds and uses the first usable road connection as the entrance. Set the entrance, draw a boundary, and click to place the field. The preview uses a 10 m grid and checks that the boundary reaches the entrance. At placement, the game checks the terrain and obstructions. The plugin applies the boundary to the cells that pass those checks.
+Select a small, medium, large, or modded field. The game definition must have the field type and a road connection. The plugin reads the model bounds and uses the first usable road connection as the entrance. Set the entrance, hold the left mouse button and drag to paint, then review and click to place the field. Hold Ctrl and drag with the left mouse button to erase cells. The preview uses 10 m cells and shows the estimated area in hectares. The estimate is before the game checks terrain and obstructions, so the final area can be smaller. The painted area must be connected, reach the entrance, and have no holes.
 
-You can draw past the original guide with any field size. Extend the field away from the road entrance or to either side. The entrance stays fixed. The guide expands as you add points. The prototype supports up to 256 points and 16,384 cells in the rectangular grid around the draft. A cell is 10 m by 10 m. The road side of the entrance stays outside the drawing area.
+The colored cursor outline shows the brush area. Use the scroll wheel to change its size. You can also press **[** to make it smaller or **]** to make it larger. In draw mode, an information panel at the top left of the screen shows the controls, the brush width in cells, the estimated area, and any error messages. The panel has a dark background and a border. If the screen is too small for the panel, the same information shows as plain text. The available brush sizes are 1, 3, 5, 7, and 9 cells per side.
+
+To paint a rectangle, hold **Shift** and drag with the left mouse button from one corner to the opposite corner. The rectangle uses the selected cells as its corners, regardless of brush size.
+
+You can paint past the original guide with any field size. Extend the field away from the road entrance or to either side. The entrance stays fixed. The guide expands as you paint. The outline supports up to 256 corners and 16,384 cells in the rectangular grid around the draft. A cell is 10 m by 10 m, or 0.01 ha. The road side of the entrance stays outside the drawing area.
 
 The rebuild routine at RVA `0x13AF20` reads the mesh bounds and divides the width and length by 10 m to determine the grid size. The plugin gives the grid and the area calculation the expanded bounds for the current field. The stock mesh stays the same. The reload routine reads the expanded grid from the saved field cells.
 
@@ -19,7 +23,7 @@ Exit the game. Run the launch script from the project folder in PowerShell.
 ```
 
 1. Open a disposable republic. Find clear, level ground next to a road. Select a field. Align its entrance with the road and press **F8**.
-2. Click points to draw a broad L-shape that reaches the yellow **Road entrance** marker. Draw past the far edge and one side of the original guide. Check that the guide expands. Use **Backspace** to remove a point. Press **Enter** to close the boundary.
+2. Move the cursor over the ground and check the colored brush outline. Use the scroll wheel to change its size. Drag with the left mouse button to paint a broad L-shape that reaches the yellow **Road entrance** marker. Paint past the far edge and one side of the original guide. Check that the guide expands and the hectare estimate changes. Hold Ctrl and drag with the left mouse button to erase cells. Press **Enter** to review.
 3. Check the outline. Click once on the map to place the field at the pinned entrance. The field should follow the outline on the 10 m grid. Press **Enter** again before placement to edit, or **Esc** to cancel.
 4. Select the field from its far end. Assign it to a farm. Check that vehicles work in the part outside the original guide. Save under a new name, then reload. Check that the field has the same shape.
 
@@ -45,7 +49,7 @@ Version 0.9.10 skips detail sampling for cells outside the drawn outline during 
 
 ### Configuration
 
-Copy [CustomFields.ini](CustomFields.ini) beside `CustomFields.dll` in `tesmioloader/plugins`. The matching names let the launcher show the settings button. Restart the launcher to refresh its plugin list, and restart the game after you change a setting. The file sets the maximum drawing grid width or length in metres, enables or disables machine scaling, sets the hectares per extra machine and the maximum machines per work type, and sets the draw key. The drawing dimension defaults to 4,000 m and can be set from 10 to 4,000 m. For the draw key, enter a letter, a digit, F1 to F12, CTRL or ALT. You can combine them, for example `CTRL+O` or `ALT+F7`; letter case does not matter. The default is F8. Click the left mouse button to add a point. The machine limit defaults to 5 and can be set from 1 to 63. Values outside the supported range are limited to that range. The existing 16,384-cell grid limit also applies. If you have settings in the old `custom-fields.ini`, rename that file to `CustomFields.ini` to keep them. The plugin also reads the old file as a fallback; values in `CustomFields.ini` take precedence.
+Copy [CustomFields.ini](CustomFields.ini) beside `CustomFields.dll` in `tesmioloader/plugins`. The matching names let the launcher show the settings button. Restart the launcher to refresh its plugin list, and restart the game after you change a setting. The file sets the maximum drawing grid width or length in metres, enables or disables machine scaling, sets the hectares per extra machine and the maximum machines per work type, and sets the draw key. The drawing dimension defaults to 4,000 m and can be set from 10 to 4,000 m. For the draw key, enter a letter, a digit, F1 to F12, CTRL or ALT. You can combine them, for example `CTRL+O` or `ALT+F7`; letter case does not matter. The default is F8. The machine limit defaults to 5 and can be set from 1 to 63. Values outside the supported range are limited to that range. The existing 16,384-cell grid limit also applies. If you have settings in the old `custom-fields.ini`, rename that file to `CustomFields.ini` to keep them. The plugin also reads the old file as a fallback; values in `CustomFields.ini` take precedence.
 
 ### Test field work with several machines
 

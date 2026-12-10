@@ -63,6 +63,7 @@ constexpr std::size_t panelClipOffset = 0x6740;
 constexpr std::uint32_t guideColor = 0xA08095A6;
 constexpr std::uint32_t boundaryColor = 0xFFFFFFFF;
 constexpr std::uint32_t cursorColor = 0xFF25DFFF;
+constexpr std::uint32_t eraseCursorColor = 0xFFFF7060;
 constexpr std::uint32_t entranceColor = 0xFFFFDA3B;
 constexpr std::uint32_t errorColor = 0xFFFF7060;
 constexpr std::uint32_t outlineColor = 0xFF101218;
@@ -97,6 +98,40 @@ PanelRotation panelRotation = nullptr;
 bool extendedFields = false;
 custom_fields::KeyBinding drawKey{VK_F8, false, false};
 int maxDrawDimension = 4000;
+int brushRadius = 0;
+HHOOK mouseMessageHook = nullptr;
+std::atomic_bool captureWheel = false;
+std::atomic_int wheelDelta = 0;
+std::atomic<ULONGLONG> wheelCaptureUntil = 0;
+int wheelRemainder = 0;
+bool mouseHookFailed = false;
+
+void ClearBrushInput()
+{
+    captureWheel.store(false);
+    wheelDelta.store(0);
+    wheelRemainder = 0;
+}
+
+LRESULT CALLBACK MouseMessageHook(int code, WPARAM remove, LPARAM parameter)
+{
+    const auto result = CallNextHookEx(mouseMessageHook, code, remove, parameter);
+    if (code >= 0 && remove == PM_REMOVE) {
+        auto* message = reinterpret_cast<MSG*>(parameter);
+        if (captureWheel.load() &&
+            GetTickCount64() < wheelCaptureUntil.load() &&
+            GetForegroundWindow() == message->hwnd) {
+            if (message->message == WM_MOUSEWHEEL) {
+                wheelDelta.fetch_add(GET_WHEEL_DELTA_WPARAM(message->wParam));
+                message->message = WM_NULL;
+            } else if (message->message == WM_RBUTTONDOWN || message->message == WM_RBUTTONUP ||
+                       message->message == WM_RBUTTONDBLCLK) {
+                message->message = WM_NULL;
+            }
+        }
+    }
+    return result;
+}
 
 struct Input {
     bool pin;
@@ -104,6 +139,8 @@ struct Input {
     bool undo;
     bool review;
     bool cancel;
+    bool smaller;
+    bool larger;
 };
 
 struct FieldPose {
@@ -123,6 +160,14 @@ struct Draft {
     bool outlineSubmitted;
     const wchar_t* message;
     Point cursor;
+    custom_fields::PaintedCells cells;
+    Point lastBrush;
+    bool brushing;
+    bool erasing;
+    bool leftDown;
+    bool rectangle;
+    Point rectangleStart;
+    custom_fields::PaintedCells rectangleCells;
 };
 
 Draft draft{};
@@ -156,7 +201,7 @@ Input ReadInput()
         return {};
     }
     return {BindingDown(drawKey), mousePress(host->exeBase + inputRva), KeyDown(VK_BACK),
-            KeyDown(VK_RETURN), KeyDown(VK_ESCAPE)};
+            KeyDown(VK_RETURN), KeyDown(VK_ESCAPE), KeyDown(VK_OEM_4), KeyDown(VK_OEM_6)};
 }
 
 bool ValidPoint(const Point& point)
@@ -224,6 +269,143 @@ void UpdateDraftGrid()
         }
         draft.grid = custom_fields::ExpandGrid(stock, std::span(local).first(draft.count), field.edge);
     }
+}
+
+Point CellOrigin()
+{
+    const auto& grid = draft.pose.field.grid;
+    return {(grid.minX + grid.maxX) * 0.5f + (grid.Columns() - 1) * 5.0f,
+            0, (grid.minZ + grid.maxZ) * 0.5f + (grid.Rows() - 1) * 5.0f};
+}
+
+void UpdatePaintGrid()
+{
+    draft.grid = draft.pose.field.grid;
+    if (!extendedFields) return;
+    const auto origin = CellOrigin();
+    for (const auto& [x, z] : draft.cells) {
+        const Point center{origin.x + 10.0f * x, 0, origin.z + 10.0f * z};
+        draft.grid = custom_fields::ExpandGrid(draft.grid, std::span(&center, 1), draft.pose.field.edge);
+    }
+}
+
+custom_fields::PaintedCells BrushCells(const Point& point, bool erase)
+{
+    custom_fields::PaintedCells selected;
+    if (!ValidPoint(point) || !CanDrawAt(draft.pose, point)) return selected;
+    const auto local = ToField(draft.pose, point);
+    const auto origin = CellOrigin();
+    const int x = static_cast<int>(std::floor((local.x - origin.x) / 10.0f + 0.5f));
+    const int z = static_cast<int>(std::floor((local.z - origin.z) / 10.0f + 0.5f));
+    auto grid = draft.grid;
+    for (int dx = -brushRadius; dx <= brushRadius; ++dx) {
+      for (int dz = -brushRadius; dz <= brushRadius; ++dz) {
+        const int cx = x + dx, cz = z + dz;
+        const Point center{origin.x + 10.0f * cx, 0, origin.z + 10.0f * cz};
+        if (!CanDrawAt(draft.pose, FromField(draft.pose, center.x, center.z))) continue;
+        if (erase) {
+            if (custom_fields::GridContainsCellCenter(grid, center)) selected.emplace(cx, cz);
+            continue;
+        }
+        const auto candidate = extendedFields
+            ? custom_fields::ExpandGrid(grid, std::span(&center, 1), draft.pose.field.edge)
+            : grid;
+        if (candidate.maxX - candidate.minX > maxDrawDimension ||
+            candidate.maxZ - candidate.minZ > maxDrawDimension ||
+            custom_fields::GridCellCount(candidate) > custom_fields::maxFieldCells) {
+            continue;
+        }
+        if (!custom_fields::GridContainsCellCenter(candidate, center)) {
+            continue;
+        }
+        selected.emplace(cx, cz);
+        grid = candidate;
+      }
+    }
+    return selected;
+}
+
+custom_fields::PaintedCells RectangleCells(const Point& start, const Point& end)
+{
+    custom_fields::PaintedCells selected;
+    if (!ValidPoint(start) || !ValidPoint(end) || !CanDrawAt(draft.pose, start) ||
+        !CanDrawAt(draft.pose, end)) return selected;
+    const auto origin = CellOrigin();
+    const auto a = ToField(draft.pose, start);
+    const auto b = ToField(draft.pose, end);
+    const auto index = [](float value, float base) {
+        return static_cast<int>(std::floor((value - base) / 10.0f + 0.5f));
+    };
+    const int ax = index(a.x, origin.x), az = index(a.z, origin.z);
+    const int bx = index(b.x, origin.x), bz = index(b.z, origin.z);
+    const int minX = std::min(ax, bx), maxX = std::max(ax, bx);
+    const int minZ = std::min(az, bz), maxZ = std::max(az, bz);
+    const auto dimensionCells = static_cast<std::size_t>(maxDrawDimension / 10 + 1);
+    selected = custom_fields::SelectRectangle(ax, az, bx, bz, custom_fields::maxFieldCells,
+                                               dimensionCells, dimensionCells);
+    if (selected.empty()) return selected;
+    const Point corners[]{{origin.x + 10.0f * minX, 0, origin.z + 10.0f * minZ},
+                          {origin.x + 10.0f * maxX, 0, origin.z + 10.0f * maxZ}};
+    const auto grid = extendedFields
+        ? custom_fields::ExpandGrid(draft.grid, corners, draft.pose.field.edge) : draft.grid;
+    if (grid.maxX - grid.minX > maxDrawDimension || grid.maxZ - grid.minZ > maxDrawDimension ||
+        custom_fields::GridCellCount(grid) > custom_fields::maxFieldCells ||
+        !custom_fields::GridContainsCellCenter(grid, corners[0]) ||
+        !custom_fields::GridContainsCellCenter(grid, corners[1])) return {};
+    for (const auto& [x, z] : selected) {
+            const Point center{origin.x + 10.0f * x, 0, origin.z + 10.0f * z};
+            if (!CanDrawAt(draft.pose, FromField(draft.pose, center.x, center.z))) return {};
+    }
+    return selected;
+}
+
+void PaintCells(const custom_fields::PaintedCells& selected)
+{
+    const auto origin = CellOrigin();
+    for (const auto& [x, z] : selected) {
+        if (draft.cells.emplace(x, z).second && extendedFields) {
+            const Point center{origin.x + 10.0f * x, 0, origin.z + 10.0f * z};
+            draft.grid = custom_fields::ExpandGrid(draft.grid, std::span(&center, 1), draft.pose.field.edge);
+        }
+    }
+    if (!selected.empty()) draft.message = nullptr;
+}
+
+void PaintAt(const Point& point, bool erase)
+{
+    const auto selected = BrushCells(point, erase);
+    if (erase) {
+        bool changed = false;
+        for (const auto& cell : selected) changed |= draft.cells.erase(cell) != 0;
+        if (changed) UpdatePaintGrid();
+    } else {
+        const auto origin = CellOrigin();
+        for (const auto& [x, z] : selected) {
+            if (draft.cells.emplace(x, z).second && extendedFields) {
+                const Point center{origin.x + 10.0f * x, 0, origin.z + 10.0f * z};
+                draft.grid = custom_fields::ExpandGrid(draft.grid, std::span(&center, 1), draft.pose.field.edge);
+            }
+        }
+    }
+    if (!selected.empty()) {
+        draft.message = nullptr;
+    }
+}
+
+bool MakePaintBoundary()
+{
+    std::vector<std::pair<int, int>> outline;
+    if (!custom_fields::TracePaintedCells(draft.cells, outline)) {
+        draft.message = L"Use one connected area without holes. Simplify the edge if needed.";
+        return false;
+    }
+    const auto origin = CellOrigin();
+    draft.count = outline.size();
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        draft.points[i] = FromField(draft.pose, origin.x + 10.0f * outline[i].first - 5.0f,
+                                    origin.z + 10.0f * outline[i].second - 5.0f);
+    }
+    return true;
 }
 
 void AddPoint(const Point& cursor)
@@ -502,6 +684,42 @@ void DrawBoundary(Overlay& overlay)
     }
 }
 
+Point GroundAt(float localX, float localZ);
+
+void DrawBrush(Overlay& overlay)
+{
+    if (draft.reviewing || !GameHasFocus()) return;
+    const bool erase = !draft.rectangle && KeyDown(VK_CONTROL);
+    const auto cells = draft.rectangle ? draft.rectangleCells : BrushCells(draft.cursor, erase);
+    const auto color = erase ? eraseCursorColor : cursorColor;
+    const auto origin = CellOrigin();
+    for (const auto& [x, z] : cells) {
+        const auto corner = [&](int dx, int dz) {
+            return GroundAt(origin.x + 10.0f * x + 5.0f * dx,
+                            origin.z + 10.0f * z + 5.0f * dz);
+        };
+        if (!cells.contains({x, z - 1})) Line(overlay, corner(-1, -1), corner(1, -1), color, 3.0f);
+        if (!cells.contains({x + 1, z})) Line(overlay, corner(1, -1), corner(1, 1), color, 3.0f);
+        if (!cells.contains({x, z + 1})) Line(overlay, corner(1, 1), corner(-1, 1), color, 3.0f);
+        if (!cells.contains({x - 1, z})) Line(overlay, corner(-1, 1), corner(-1, -1), color, 3.0f);
+    }
+}
+
+void DrawPaint(Overlay& overlay)
+{
+    const auto origin = CellOrigin();
+    for (const auto& [x, z] : draft.cells) {
+        const auto corner = [&](int dx, int dz) {
+            return GroundAt(origin.x + 10.0f * x + 5.0f * dx,
+                            origin.z + 10.0f * z + 5.0f * dz);
+        };
+        if (!draft.cells.contains({x, z - 1})) Line(overlay, corner(-1, -1), corner(1, -1), boundaryColor, 3.0f);
+        if (!draft.cells.contains({x + 1, z})) Line(overlay, corner(1, -1), corner(1, 1), boundaryColor, 3.0f);
+        if (!draft.cells.contains({x, z + 1})) Line(overlay, corner(1, 1), corner(-1, 1), boundaryColor, 3.0f);
+        if (!draft.cells.contains({x - 1, z})) Line(overlay, corner(-1, 1), corner(-1, -1), boundaryColor, 3.0f);
+    }
+}
+
 Point GroundAt(float localX, float localZ)
 {
     auto point = FromField(draft.pose, localX, localZ);
@@ -518,7 +736,128 @@ Point GroundAt(float localX, float localZ)
     return point;
 }
 
-bool DrawEntrance(Overlay& overlay, ScreenPoint& caption)
+constexpr std::size_t panelLineCapacity = 24;
+constexpr std::size_t panelLineLength = 40;
+constexpr std::size_t panelWrapLength = 32;
+// The game gives no text width. This estimate is for the 32-character line limit.
+constexpr float infoPanelLeft = 8.0f;
+constexpr float infoPanelTop = 104.0f;
+constexpr float infoPanelWidth = 288.0f;
+constexpr float infoPanelPadding = 12.0f;
+constexpr float infoPanelLineHeight = 22.0f;
+constexpr float infoPanelMargin = 8.0f;
+constexpr std::uint32_t infoPanelColor = 0xFF181B22;
+
+struct InfoLine {
+    wchar_t text[panelLineLength];
+    std::uint32_t color;
+};
+
+struct InfoPanel {
+    InfoLine lines[panelLineCapacity];
+    std::size_t count;
+};
+
+void AddInfoLine(InfoPanel& panel, const wchar_t* text, std::size_t length, std::uint32_t color)
+{
+    if (panel.count >= panelLineCapacity) {
+        return;
+    }
+    auto& line = panel.lines[panel.count++];
+    length = std::min(length, panelLineLength - 1);
+    std::wmemcpy(line.text, text, length);
+    line.text[length] = 0;
+    line.color = color;
+}
+
+void AddInfoLine(InfoPanel& panel, const wchar_t* text, std::uint32_t color)
+{
+    AddInfoLine(panel, text, std::wcslen(text), color);
+}
+
+void AddWrappedInfo(InfoPanel& panel, const wchar_t* text, std::uint32_t color)
+{
+    while (*text) {
+        while (*text == L' ') ++text;
+        const auto length = std::wcslen(text);
+        auto take = length;
+        if (length > panelWrapLength) {
+            take = panelWrapLength;
+            for (auto i = panelWrapLength; i > 0; --i) {
+                if (text[i] == L' ') {
+                    take = i;
+                    break;
+                }
+            }
+        }
+        if (take == 0) {
+            return;
+        }
+        AddInfoLine(panel, text, take, color);
+        text += take;
+    }
+}
+
+void BuildInfoPanel(InfoPanel& panel)
+{
+    panel.count = 0;
+    AddInfoLine(panel, draft.reviewing ? L"Custom Fields: Review" : L"Custom Fields: Paint", entranceColor);
+    if (draft.reviewing) {
+        AddInfoLine(panel, L"Click: place the field", boundaryColor);
+        AddInfoLine(panel, L"Enter: edit", boundaryColor);
+        AddInfoLine(panel, L"Esc: cancel", boundaryColor);
+    } else {
+        AddInfoLine(panel, L"Left: paint", boundaryColor);
+        AddInfoLine(panel, L"Shift+drag: rectangle", boundaryColor);
+        AddInfoLine(panel, L"Ctrl+drag: erase", boundaryColor);
+        AddInfoLine(panel, L"Wheel or [ / ]: brush size", boundaryColor);
+        AddInfoLine(panel, L"Enter: review", boundaryColor);
+        AddInfoLine(panel, L"Esc: cancel", boundaryColor);
+        wchar_t brush[panelLineLength]{};
+        swprintf_s(brush, L"Brush: %d x %d cells", 2 * brushRadius + 1, 2 * brushRadius + 1);
+        AddInfoLine(panel, brush, boundaryColor);
+    }
+    auto areaCells = draft.cells.size();
+    for (const auto& cell : draft.rectangleCells) areaCells += !draft.cells.contains(cell);
+    wchar_t area[panelLineLength]{};
+    swprintf_s(area, L"Estimated area: %.2f ha", areaCells / 100.0);
+    AddInfoLine(panel, area, boundaryColor);
+    AddInfoLine(panel, L"(before terrain checks)", boundaryColor);
+    if (draft.message) {
+        AddWrappedInfo(panel, draft.message, errorColor);
+    }
+    if (GetTickCount64() < noticeUntil.load()) {
+        if (const auto message = notice.load()) {
+            AddWrappedInfo(panel, message, errorColor);
+        }
+    }
+    if (mouseHookFailed) {
+        AddWrappedInfo(panel, L"Mouse capture failed. Use [ / ] for brush size; right-click may affect the game.",
+                       errorColor);
+    }
+}
+
+float InfoPanelHeight(const InfoPanel& panel)
+{
+    return static_cast<float>(panel.count) * infoPanelLineHeight + 2 * infoPanelPadding - 2.0f;
+}
+
+bool InfoPanelFits(const Overlay& overlay, const InfoPanel& panel)
+{
+    return overlay.width >= infoPanelLeft + infoPanelWidth + infoPanelMargin &&
+           overlay.height >= infoPanelTop + InfoPanelHeight(panel) + infoPanelMargin;
+}
+
+void DrawInfoPanelBox(Overlay& overlay, const InfoPanel& panel)
+{
+    const auto height = InfoPanelHeight(panel);
+    const ScreenPoint center{infoPanelLeft + infoPanelWidth * 0.5f, infoPanelTop + height * 0.5f};
+    PanelRectangle(overlay, center, infoPanelWidth + 6, height + 6, 0, outlineColor);
+    PanelRectangle(overlay, center, infoPanelWidth + 2, height + 2, 0, entranceColor);
+    PanelRectangle(overlay, center, infoPanelWidth, height, 0, infoPanelColor);
+}
+
+bool DrawEntrance(Overlay& overlay, ScreenPoint& caption, float avoidRight, float avoidBottom)
 {
     constexpr float badgeWidth = 144;
     constexpr float badgeHeight = 28;
@@ -572,10 +911,13 @@ bool DrawEntrance(Overlay& overlay, ScreenPoint& caption)
     const auto topLimit = inset + halfHeight;
     const auto bottomLimit = overlay.height - inset - halfHeight;
     const bool placeBelow = above < topLimit || (labelAnchor.y > pin.y && below <= bottomLimit);
-    const ScreenPoint badge{
+    ScreenPoint badge{
         std::clamp(labelAnchor.x, inset + halfWidth, overlay.width - inset - halfWidth),
         std::clamp(placeBelow ? below : above, topLimit, bottomLimit)
     };
+    if (avoidBottom > 0 && badge.x - halfWidth < avoidRight + inset && badge.y - halfHeight < avoidBottom + inset) {
+        badge.y = std::min(avoidBottom + inset + halfHeight, bottomLimit);
+    }
     // At the viewport edge, the clamped badge can cover the entrance marker.
     if (std::abs(badge.x - pin.x) < halfWidth + 24 && std::abs(badge.y - pin.y) < halfHeight + 24) {
         return false;
@@ -638,20 +980,38 @@ void DrawOverlay()
         if (!(overlay.zoom > 1.0f)) {
             overlay.zoom = 1.0f;
         }
+        InfoPanel info{};
+        BuildInfoPanel(info);
+        const bool boxed = InfoPanelFits(overlay, info);
         ScreenPoint caption{};
         bool showCaption = false;
         WithOverlayPanel(overlay, texture, shader, [&] {
             DrawGuide(overlay);
-            showCaption = DrawEntrance(overlay, caption);
+            showCaption = boxed
+                ? DrawEntrance(overlay, caption, infoPanelLeft + infoPanelWidth,
+                               infoPanelTop + InfoPanelHeight(info))
+                : DrawEntrance(overlay, caption, 0, 0);
         });
         if (showCaption) {
             PrintAt(L"Road entrance", caption.x, caption.y, boundaryColor);
             // The game has already drawn its queued text for this frame.
             printAllTexts(base + fontManagerRva, "Basic");
         }
-        if (draft.count) {
-            WithOverlayPanel(overlay, texture, shader, [&] { DrawBoundary(overlay); });
+        if (!draft.cells.empty()) {
+            WithOverlayPanel(overlay, texture, shader, [&] { DrawPaint(overlay); });
         }
+        WithOverlayPanel(overlay, texture, shader, [&] { DrawBrush(overlay); });
+        if (boxed) {
+            WithOverlayPanel(overlay, texture, shader, [&] { DrawInfoPanelBox(overlay, info); });
+        }
+        const auto textX = boxed ? infoPanelLeft + infoPanelPadding : 12.0f;
+        const auto textY = boxed ? infoPanelTop + infoPanelPadding - 2.0f : 116.0f;
+        for (std::size_t i = 0; i < info.count; ++i) {
+            PrintAt(info.lines[i].text, textX, textY + static_cast<float>(i) * infoPanelLineHeight,
+                    info.lines[i].color);
+        }
+        // The game has already drawn its queued text for this frame.
+        printAllTexts(base + fontManagerRva, "Basic");
         if (draft.active && overlay.strokes && !draft.outlineSubmitted) {
             draft.outlineSubmitted = true;
             host->log("custom-fields-draw outline submitted to the game interface");
@@ -667,7 +1027,8 @@ void DrawOverlay()
 
 std::int64_t DrawInterface(void* world)
 {
-    if (world == host->exeBase + worldRva && GetTickCount64() < noticeUntil.load()) {
+    // In draw mode, the information panel shows the notice.
+    if (!draft.active && world == host->exeBase + worldRva && GetTickCount64() < noticeUntil.load()) {
         __try {
             if (const auto message = notice.load()) {
                 PrintAt(message, 12.0f, 160.0f, errorColor);
@@ -709,15 +1070,11 @@ void DrawStatus()
                        drawKey.ctrl ? L"CTRL" : L"", drawKey.alt ? (drawKey.ctrl ? L"+ALT" : L"ALT") : L"",
                        keyName[0] && (drawKey.ctrl || drawKey.alt) ? L"+" : L"", keyName);
             PrintAt(message, 12.0f, 116.0f, boundaryColor);
-        } else {
-            PrintAt(draft.reviewing
-                      ? L"Click to place the field. Enter to edit. Esc to cancel."
-                      : L"Click to add a point. Backspace to undo. Enter to close. Esc to cancel.",
-                    12.0f, 116.0f, boundaryColor);
+            if (draft.message) {
+                PrintAt(draft.message, 12.0f, 138.0f, errorColor);
+            }
         }
-        if (draft.message) {
-            PrintAt(draft.message, 12.0f, 138.0f, errorColor);
-        }
+        // In draw mode, DrawOverlay shows the information in a panel.
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         // Keep drawing faults local to the preview.
     }
@@ -761,6 +1118,7 @@ void PlaceDrawnField(void* world, const void* type, bool third, bool fourth,
                                   FromField(draft.pose, entrance.x, entrance.z), draft.grid};
     CallPlacementAtEntrance(world, type, third, fourth, fifth, sixth, seventh, eighth, placement);
     if (placement.applied) {
+        ClearBrushInput();
         host->log("custom-fields-draw placed a field with %zu cells", placement.kept);
         draft = {};
     } else if (placement.rebuilt) {
@@ -770,6 +1128,7 @@ void PlaceDrawnField(void* world, const void* type, bool third, bool fourth,
             draft.message = placement.issue ? placement.issue : L"The game refused the boundary. Change the outline.";
         } else {
             host->log("custom-fields-draw could not remove the field after rejecting its boundary");
+            ClearBrushInput();
             draft = {};
             draft.message = L"The game may have left a field. Check the entrance before you retry.";
         }
@@ -784,6 +1143,7 @@ void HandlePlacement(void* world, const void* type, bool third, bool fourth,
 {
     const auto now = GetTickCount64();
     if (pendingReset.exchange(false) || now - previousPlacementCall > 2000) {
+        ClearBrushInput();
         draft = {};
         previousInput = ReadInput();
     }
@@ -791,6 +1151,7 @@ void HandlePlacement(void* world, const void* type, bool third, bool fourth,
     FieldPose pose{};
     Point cursor{};
     if (!ReadToolState(world, type, pose, cursor)) {
+        ClearBrushInput();
         draft = {};
         originalPlacement(world, type, third, fourth, fifth, sixth, seventh, eighth);
         return;
@@ -800,11 +1161,13 @@ void HandlePlacement(void* world, const void* type, bool third, bool fourth,
     const auto prior = previousInput;
     previousInput = input;
     if (draft.active && draft.pose.field.asset != pose.field.asset) {
+        ClearBrushInput();
         draft = {};
     }
     const bool validPose = ValidPoint(pose.origin) && std::isfinite(pose.angle);
     const bool canPin = validPose && ValidPoint(cursor);
     if (!draft.active && input.pin && !prior.pin && !input.left && canPin) {
+        ClearBrushInput();
         draft = {};
         draft.pose = pose;
         draft.pinnedCursor = cursor;
@@ -814,31 +1177,86 @@ void HandlePlacement(void* world, const void* type, bool third, bool fourth,
                   pose.field.asset.data(), pose.origin.x, pose.origin.y, pose.origin.z, pose.angle);
     }
     if (draft.active && (input.cancel || !GameHasFocus())) {
+        ClearBrushInput();
         draft = {};
         return;
     }
     if (!draft.active) {
+        ClearBrushInput();
         originalPlacement(world, type, third, fourth, fifth, sixth, seventh, eighth);
         DrawStatus();
         return;
     }
 
-    if (!draft.reviewing && validPose && input.left && !prior.left) {
-        AddPoint(cursor);
+    static bool hookAttempted = false;
+    if (!hookAttempted) {
+        hookAttempted = true;
+        const auto window = GetForegroundWindow();
+        DWORD process = 0;
+        const auto thread = window ? GetWindowThreadProcessId(window, &process) : 0;
+        if (thread && process == GetCurrentProcessId()) {
+            mouseMessageHook = SetWindowsHookExW(WH_GETMESSAGE, MouseMessageHook, nullptr, thread);
+        }
+        mouseHookFailed = !mouseMessageHook;
+        if (mouseHookFailed) host->log("custom-fields-draw mouse capture hook unavailable");
     }
-    if (!draft.reviewing && input.undo && !prior.undo && draft.count) {
-        --draft.count;
-        UpdateDraftGrid();
-        draft.message = nullptr;
+    captureWheel.store(!draft.reviewing && GameHasFocus());
+    wheelCaptureUntil.store(GetTickCount64() + 250);
+    if (!draft.reviewing) {
+        wheelRemainder += wheelDelta.exchange(0);
+        const int steps = wheelRemainder / WHEEL_DELTA;
+        wheelRemainder %= WHEEL_DELTA;
+        brushRadius = std::clamp(brushRadius + steps, 0, 4);
+        if (input.smaller && !prior.smaller) brushRadius = std::max(0, brushRadius - 1);
+        if (input.larger && !prior.larger) brushRadius = std::min(4, brushRadius + 1);
     }
-    if (input.review && !prior.review) {
+    const bool left = KeyDown(VK_LBUTTON);
+    const bool erase = KeyDown(VK_CONTROL) && left;
+    const bool painting = GameHasFocus() && (left || erase);
+    if (!draft.reviewing && !draft.rectangle && left && !draft.leftDown && !erase &&
+        KeyDown(VK_SHIFT) && validPose && ValidPoint(cursor) && CanDrawAt(draft.pose, cursor)) {
+        draft.rectangle = true;
+        draft.rectangleStart = cursor;
+    }
+    draft.leftDown = left;
+    if (draft.rectangle) {
+        if (validPose) draft.rectangleCells = RectangleCells(draft.rectangleStart, cursor);
+        else draft.rectangleCells.clear();
+        draft.message = draft.rectangleCells.empty()
+            ? L"Rectangle is outside the guide or exceeds the field limits." : nullptr;
+        if (!left) {
+            PaintCells(draft.rectangleCells);
+            draft.rectangleCells.clear();
+            draft.rectangle = false;
+        }
+        draft.brushing = false;
+    } else if (!draft.reviewing && validPose && painting && ValidPoint(cursor)) {
+        if (draft.brushing && draft.erasing == erase) {
+            const auto distance = std::hypot(cursor.x - draft.lastBrush.x, cursor.z - draft.lastBrush.z);
+            const int steps = std::min(1000, std::max(1, static_cast<int>(std::ceil(distance / 4.0f))));
+            for (int i = 1; i <= steps; ++i) {
+                const auto t = static_cast<float>(i) / steps;
+                PaintAt({std::lerp(draft.lastBrush.x, cursor.x, t), cursor.y,
+                         std::lerp(draft.lastBrush.z, cursor.z, t)}, erase);
+            }
+        } else {
+            PaintAt(cursor, erase);
+        }
+        draft.lastBrush = cursor;
+        draft.brushing = true;
+        draft.erasing = erase;
+    } else {
+        draft.brushing = false;
+    }
+    if (input.review && !prior.review && !draft.rectangle) {
+        ClearBrushInput();
         if (draft.reviewing) {
             draft.reviewing = false;
-        } else {
+        } else if (MakePaintBoundary()) {
             ReviewBoundary();
         }
+        captureWheel.store(!draft.reviewing && GameHasFocus());
     }
-
     if (draft.reviewing && prior.review == input.review && input.left && !prior.left) {
         PlaceDrawnField(world, type, third, fourth, fifth, sixth, seventh, eighth);
     }
@@ -867,6 +1285,8 @@ DrawnFieldPlacement* CurrentDrawnFieldPlacement()
 
 void ResetFieldDrawing()
 {
+    captureWheel.store(false);
+    wheelDelta.store(0);
     pendingReset.store(true);
     noticeUntil.store(0);
 }

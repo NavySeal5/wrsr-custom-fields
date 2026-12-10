@@ -12,13 +12,23 @@ Draw fields that fit your republic. Set a road entrance, then draw the boundary 
 [olist]
 [*]Select a field and align its entrance with a road.
 [*]Press F8 (can be re-bound) to set the entrance and start drawing.
-[*]Click to add boundary points. Press Backspace to remove the last point.
-[*]Press Enter to close the boundary. Check the outline, then click to place the field.
+[*]Paint the field cells. The draw-mode panel on the top left shows the controls, the brush size and the estimated area.
+[*]Press Enter to review the field. Check the outline, then click to place the field.
 [/olist]
-Press Enter again before placement to edit the boundary, or Esc to cancel. The boundary must reach the road entrance. The game checks the terrain and can remove blocked cells.
+
+[h2]Draw-mode controls[/h2]
+[list]
+[*][b]Left mouse button + drag[/b]: Paint cells.
+[*][b]Shift + left mouse button + drag[/b]: Paint a rectangle.
+[*][b]Ctrl + left mouse button + drag[/b]: Erase cells.
+[*][b]Mouse wheel[/b] or the [ and ] keys: Change the brush size (1 x 1 to 9 x 9 cells).
+[*][b]Enter[/b]: Review the field. In review, press Enter again to go back and edit.
+[*][b]Esc[/b]: Cancel the drawing.
+[/list]
+The painted area must be connected, reach the road entrance, and have no holes. The game checks the terrain and can remove blocked cells.
 
 [h2]Requirements and settings[/h2]
-This is a TesmioLoader plugin. The project uses TesmioLoader 0.4.6 with API 4 and Workers & Resources: Soviet Republic 1.2.0.9 (Steam build 26953348). Install CustomFields.dll in the TesmioLoader plugins folder and start the game with TesmioLoader. Place CustomFields.ini beside the DLL to change the draw key, field size limit, and machine settings. Restart the game after you change settings.
+This is a TesmioLoader plugin. The project uses TesmioLoader 0.4.6 with API 4 and Workers & Resources: Soviet Republic 1.2.0.9 (Steam build 26953348).
 
 For multiple machines, we recommend modded fields with non-blocking parking spots.
 
@@ -45,4 +55,10 @@ This mod is a prototype. It my behave in unexpected ways when using in certain s
 
 If you do not see any controls appearing on the top left side of your screen when holding a field in your cursor, the mod propably has compatibilty problems with another plugin you are using. Try disabling them one by one to see which one it is and report it here so i can fix it.
 
-License: GNU General Public License, version 3.
+[h2]Use of AI[/h2]
+AI tools helped develop this mod.
+
+[h2]License and source code[/h2]
+This mod uses the [url=https://www.gnu.org/licenses/gpl-3.0.en.html]GNU General Public License, version 3[/url].
+
+View the [url=https://github.com/NavySeal5/wrsr-custom-fields]Custom Fields source code on GitHub[/url].

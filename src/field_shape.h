@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace custom_fields {
@@ -66,6 +68,7 @@ bool ValidFieldGrid(const FieldGrid& grid);
 bool IsExpandedGrid(const FieldGrid& grid, const FieldGrid& stock, FieldEdge edge);
 FieldGrid ExpandGrid(FieldGrid stock, std::span<const Point> localPoints, FieldEdge edge = FieldEdge::maxX);
 std::size_t GridCellCount(const FieldGrid& grid);
+bool GridContainsCellCenter(const FieldGrid& grid, const Point& center);
 
 struct CornerCut {
     Point origin;
@@ -79,6 +82,13 @@ struct CornerCut {
 
 constexpr std::size_t detailPointsPerCell = 49;
 constexpr std::size_t maxBoundaryPoints = 256;
+
+using PaintedCells = std::set<std::pair<int, int>>;
+// Select every cell between the endpoints, subject to the given size limits.
+PaintedCells SelectRectangle(int ax, int az, int bx, int bz, std::size_t maxCells,
+                             std::size_t maxWidth, std::size_t maxHeight);
+// Trace a single, hole-free cell region. Coordinates are cell corners in grid units.
+bool TracePaintedCells(const PaintedCells& cells, std::vector<std::pair<int, int>>& boundary);
 
 enum class BoundaryResult {
     invalid,

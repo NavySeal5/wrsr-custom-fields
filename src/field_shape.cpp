@@ -6,11 +6,63 @@
 #include <cstring>
 #include <cstdint>
 #include <new>
+#include <map>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace custom_fields {
+
+PaintedCells SelectRectangle(int ax, int az, int bx, int bz, std::size_t maxCells,
+                             std::size_t maxWidth, std::size_t maxHeight)
+{
+    const auto minX = std::min<std::int64_t>(ax, bx), maxX = std::max<std::int64_t>(ax, bx);
+    const auto minZ = std::min<std::int64_t>(az, bz), maxZ = std::max<std::int64_t>(az, bz);
+    const auto width = static_cast<std::uint64_t>(maxX - minX + 1);
+    const auto height = static_cast<std::uint64_t>(maxZ - minZ + 1);
+    if (width > maxWidth || height > maxHeight || width > maxCells || height > maxCells / width)
+        return {};
+    PaintedCells result;
+    for (auto x = minX; x <= maxX; ++x)
+        for (auto z = minZ; z <= maxZ; ++z)
+            result.emplace(static_cast<int>(x), static_cast<int>(z));
+    return result;
+}
+
+bool TracePaintedCells(const PaintedCells& cells, std::vector<std::pair<int, int>>& boundary)
+{
+    boundary.clear();
+    if (cells.empty()) return false;
+    using Vertex = std::pair<int, int>;
+    std::map<Vertex, Vertex> edges;
+    const auto add = [&](Vertex a, Vertex b) { return edges.emplace(a, b).second; };
+    for (const auto& [x, z] : cells) {
+        if ((!cells.contains({x, z - 1}) && !add({x, z}, {x + 1, z})) ||
+            (!cells.contains({x + 1, z}) && !add({x + 1, z}, {x + 1, z + 1})) ||
+            (!cells.contains({x, z + 1}) && !add({x + 1, z + 1}, {x, z + 1})) ||
+            (!cells.contains({x - 1, z}) && !add({x, z + 1}, {x, z}))) return false;
+    }
+    const auto start = edges.begin()->first;
+    auto current = start;
+    std::vector<Vertex> path;
+    do {
+        const auto it = edges.find(current);
+        if (it == edges.end()) return false;
+        path.push_back(current);
+        current = it->second;
+        edges.erase(it);
+    } while (current != start);
+    if (!edges.empty() || path.size() < 4) return false;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        const auto& a = path[(i + path.size() - 1) % path.size()];
+        const auto& b = path[i];
+        const auto& c = path[(i + 1) % path.size()];
+        if ((b.first - a.first) * (c.second - b.second) !=
+            (b.second - a.second) * (c.first - b.first)) boundary.push_back(b);
+    }
+    return boundary.size() >= 4 && boundary.size() <= maxBoundaryPoints;
+}
+
 namespace {
 
 bool Finite(const Point& point)
@@ -265,6 +317,18 @@ std::size_t GridCellCount(const FieldGrid& grid)
         return 0;
     }
     return static_cast<std::size_t>(columns) * static_cast<std::size_t>(rows);
+}
+
+bool GridContainsCellCenter(const FieldGrid& grid, const Point& center)
+{
+    if (grid.Columns() <= 0 || grid.Rows() <= 0) return false;
+    const auto firstX = (grid.minX + grid.maxX) * 0.5f + (grid.Columns() - 1) * 5.0f;
+    const auto firstZ = (grid.minZ + grid.maxZ) * 0.5f + (grid.Rows() - 1) * 5.0f;
+    const auto col = (firstX - center.x) / 10.0f;
+    const auto row = (firstZ - center.z) / 10.0f;
+    return std::isfinite(col) && std::isfinite(row) && col >= -0.001f && row >= -0.001f &&
+        col <= grid.Columns() - 1 + 0.001f && row <= grid.Rows() - 1 + 0.001f &&
+        std::abs(col - std::round(col)) < 0.001f && std::abs(row - std::round(row)) < 0.001f;
 }
 
 bool IsSimpleBoundary(std::span<const Point> vertices)

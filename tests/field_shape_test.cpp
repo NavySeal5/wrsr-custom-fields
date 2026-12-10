@@ -4,9 +4,73 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <climits>
 #include <cmath>
 #include <sstream>
 #include <vector>
+
+void TestPaintedCells()
+{
+    using namespace custom_fields;
+    PaintedCells cells{{0, 0}, {1, 0}, {0, 1}};
+    std::vector<std::pair<int, int>> outline;
+    assert(TracePaintedCells(cells, outline));
+    assert(outline.size() == 6);
+    std::vector<Point> boundary;
+    for (const auto& [x, z] : outline) boundary.push_back({10.0f * x - 5, 0, 10.0f * z - 5});
+    assert(IsSimpleBoundary(boundary));
+    assert(BoundaryContains(boundary, {0, 0, 0}));
+    assert(BoundaryContains(boundary, {10, 0, 0}));
+    assert(!BoundaryContains(boundary, {10, 0, 10}));
+    cells.insert({1, 1});
+    assert(TracePaintedCells(cells, outline) && outline.size() == 4);
+    cells = {{0, 0}, {1, 1}};
+    assert(!TracePaintedCells(cells, outline));
+    cells = {{0, 0}, {2, 0}};
+    assert(!TracePaintedCells(cells, outline));
+    cells.clear();
+    for (int x = 0; x < 3; ++x) for (int z = 0; z < 3; ++z)
+        if (x != 1 || z != 1) cells.emplace(x, z);
+    assert(!TracePaintedCells(cells, outline));
+    cells.clear();
+    assert(!TracePaintedCells(cells, outline));
+    for (int x = 0; x < 130; ++x) {
+        cells.emplace(x, 0);
+        if (x % 2 == 0) cells.emplace(x, 1);
+    }
+    assert(!TracePaintedCells(cells, outline));
+
+    const auto stock = mediumField.grid;
+    const Point first{(stock.minX + stock.maxX) * 0.5f + (stock.Columns() - 1) * 5.0f,
+                      0, (stock.minZ + stock.maxZ) * 0.5f + (stock.Rows() - 1) * 5.0f};
+    assert(GridContainsCellCenter(stock, first));
+    const Point beyond{first.x + 10, 0, first.z};
+    assert(!GridContainsCellCenter(stock, beyond));
+    const auto fixed = ExpandGrid(stock, std::span(&beyond, 1), FieldEdge::maxX);
+    assert(!GridContainsCellCenter(fixed, beyond));
+    const auto expanded = ExpandGrid(stock, std::span(&beyond, 1), FieldEdge::minX);
+    assert(GridContainsCellCenter(expanded, beyond));
+    assert(GridContainsCellCenter(expanded, first));
+    assert(!GridContainsCellCenter(expanded, {first.x + 5, 0, first.z}));
+}
+
+void TestRectangleSelection()
+{
+    using namespace custom_fields;
+    const PaintedCells expected{{-1, 2}, {-1, 3}, {0, 2}, {0, 3}, {1, 2}, {1, 3}};
+    assert(SelectRectangle(-1, 2, 1, 3, 6, 3, 2) == expected);
+    assert(SelectRectangle(1, 3, -1, 2, 6, 3, 2) == expected);
+    assert(SelectRectangle(-1, 3, 1, 2, 6, 3, 2) == expected);
+    assert(SelectRectangle(1, 2, -1, 3, 6, 3, 2) == expected);
+    assert(SelectRectangle(-1, 2, 1, 3, 5, 3, 2).empty());
+    assert(SelectRectangle(-1, 2, 1, 3, 6, 2, 2).empty());
+    assert(SelectRectangle(-1, 2, 1, 3, 6, 3, 1).empty());
+    assert(SelectRectangle(0, 0, 0, 0, 0, 1, 1).empty());
+    assert(SelectRectangle(INT_MIN, 0, INT_MAX, 0, 100, 100, 100).empty());
+    PaintedCells existing{{0, 2}, {7, 7}};
+    existing.insert(expected.begin(), expected.end());
+    assert(existing.size() == 7);
+}
 
 void TestDrawnBoundary()
 {
@@ -264,6 +328,8 @@ void TestRemovedFieldCells()
 
 int main()
 {
+    TestPaintedCells();
+    TestRectangleSelection();
     using namespace custom_fields;
     static_assert(FieldMachineLimit(0) == 0 && FieldMachineLimit(4.99) == 1);
     static_assert(FieldMachineLimit(5) == 2 && FieldMachineLimit(8.12) == 2 && FieldMachineLimit(9.99) == 2);
