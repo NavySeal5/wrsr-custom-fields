@@ -71,7 +71,7 @@ using custom_fields::FieldGrid;
 using custom_fields::Point;
 using custom_fields::detailPointsPerCell;
 
-constexpr char version[] = "0.9.10";
+constexpr char version[] = "0.9.11";
 constexpr std::uint32_t imageTimestamp = 0x6B05A574;
 constexpr std::size_t imageSize = 0xAE9000;
 constexpr std::size_t fieldRebuildRva = 0x13AF20;

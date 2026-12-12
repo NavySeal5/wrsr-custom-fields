@@ -1,5 +1,6 @@
 #pragma once
 
+#include "call_target.h"
 #include "tesmio_api.h"
 
 #include <Windows.h>
@@ -9,10 +10,22 @@
 
 template <typename Callback>
 bool HookNativeCall(const TsmHost& host, std::size_t rva, const unsigned char (&expected)[5],
-                    Callback callback)
+                    Callback callback, void** previousTarget = nullptr, bool* chained = nullptr)
 {
+    // With previousTarget, a call that another plugin redirected out of the game image is
+    // chained: *previousTarget gets the current target before the patch goes live. Without it
+    // the original bytes are required, because the callback then calls a fixed original.
     auto* site = host.exeBase + rva;
-    if (!host.allocNear || std::memcmp(site, expected, sizeof(expected)) != 0) {
+    if (chained) {
+        *chained = false;
+    }
+    if (!host.allocNear) {
+        return false;
+    }
+    const auto siteState = custom_fields::ClassifyCallSite(
+        site, reinterpret_cast<std::uintptr_t>(site), expected,
+        reinterpret_cast<std::uintptr_t>(host.exeBase), host.exeSize, previousTarget != nullptr);
+    if (siteState.state == custom_fields::CallSiteState::Rejected) {
         return false;
     }
     auto* relay = host.allocNear(site, 14);
@@ -30,6 +43,12 @@ bool HookNativeCall(const TsmHost& host, std::size_t rva, const unsigned char (&
     std::memcpy(relay + sizeof(jump), &callback, sizeof(callback));
     if (!FlushInstructionCache(GetCurrentProcess(), relay, 14)) {
         return false;
+    }
+    if (previousTarget) {
+        *previousTarget = reinterpret_cast<void*>(siteState.target);
+    }
+    if (chained) {
+        *chained = siteState.state == custom_fields::CallSiteState::Redirected;
     }
     DWORD protection = 0;
     if (!VirtualProtect(site, sizeof(expected), PAGE_EXECUTE_READWRITE, &protection)) {

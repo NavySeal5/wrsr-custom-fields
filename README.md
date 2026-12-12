@@ -2,7 +2,7 @@
 
 Set a road entrance, then paint the area for a field. Review the area to create one field that farm vehicles can sow and harvest. The entrance is a preview until you place the field.
 
-## Custom field placement 0.9.10
+## Custom field placement 0.9.11
 
 Select a small, medium, large, or modded field. The game definition must have the field type and a road connection. The plugin reads the model bounds and uses the first usable road connection as the entrance. Set the entrance, hold the left mouse button and drag to paint, then review and click to place the field. Hold Ctrl and drag with the left mouse button to erase cells. The preview uses 10 m cells and shows the estimated area in hectares. The estimate is before the game checks terrain and obstructions, so the final area can be smaller. The painted area must be connected, reach the entrance, and have no holes.
 
@@ -46,6 +46,8 @@ Version 0.9.6 speeds up rebuilds of expanded fields. It compares old and new cel
 Versions 0.9.7 and 0.9.8 use an index in both mesh passes that look for neighboring cells. The game still uses its own distance calculation to check each candidate.
 
 Version 0.9.10 skips detail sampling for cells outside the drawn outline during an expanded field update. The game still checks obstructions and updates the cells inside the outline.
+
+Version 0.9.11 works with MoveNode 0.5.0. If another plugin has already redirected the tool-info call or the placement call, Custom Fields chains behind that redirect instead of refusing to start drawing. It does this only when the new call target is outside the game image. The log shows `already redirected by another plugin` for each chained call.
 
 ### Configuration
 

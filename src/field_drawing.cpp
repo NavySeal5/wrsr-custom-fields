@@ -1317,8 +1317,24 @@ bool StartFieldDrawing(const TsmHost& candidate, bool extended, custom_fields::K
         return false;
     }
     Bind(terrainHeightSlotRva, "?CollisionTerrainHeightOverPoint@C3D_TERRAIN@@QEAAMVC3DVECTOR3@@@Z", terrainHeight);
-    originalInterface = reinterpret_cast<RenderInterface>(host->exeBase + nativeInterfaceRva);
-    originalPlacement = reinterpret_cast<PlaceBuilding>(host->exeBase + nativePlacementRva);
-    return HookNativeCall(*host, interfaceCallRva, interfaceCall, &DrawInterface) &&
-        HookNativeCall(*host, placementCallRva, placementCall, &HandlePlacement);
+    // Chain behind another plugin that already redirected a call (for example MoveNode).
+    // HookNativeCall stores the previous target before the patch goes live.
+    bool interfaceChained = false;
+    bool placementChained = false;
+    const auto interfaceHooked = HookNativeCall(*host, interfaceCallRva, interfaceCall, &DrawInterface,
+        reinterpret_cast<void**>(&originalInterface), &interfaceChained);
+    if (interfaceHooked && interfaceChained) {
+        host->log("custom-fields-draw interface call at EXE+0x%zX already redirected by another plugin to %p; chaining behind it",
+            interfaceCallRva, reinterpret_cast<void*>(originalInterface));
+    }
+    if (!interfaceHooked) {
+        return false;
+    }
+    const auto placementHooked = HookNativeCall(*host, placementCallRva, placementCall, &HandlePlacement,
+        reinterpret_cast<void**>(&originalPlacement), &placementChained);
+    if (placementHooked && placementChained) {
+        host->log("custom-fields-draw placement call at EXE+0x%zX already redirected by another plugin to %p; chaining behind it",
+            placementCallRva, reinterpret_cast<void*>(originalPlacement));
+    }
+    return placementHooked;
 }
